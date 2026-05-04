@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Payment Portal - ICEA Lion Insurance</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    /* M-Pesa PIN Modal */
+    .modal-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.55);
+      z-index: 999;
+      justify-content: center;
+      align-items: center;
+    }
+    .modal-overlay.show { display: flex; }
+
+    .modal-box {
+      background: white;
+      border-radius: 14px;
+      padding: 35px 30px;
+      width: 340px;
+      text-align: center;
+      box-shadow: 0 8px 30px rgba(0,0,0,0.25);
+      animation: popIn 0.25s ease-out;
+    }
+    @keyframes popIn {
+      from { transform: scale(0.85); opacity: 0; }
+      to   { transform: scale(1);    opacity: 1; }
+    }
+
+    .mpesa-logo {
+      font-size: 42px;
+      margin-bottom: 8px;
+    }
+    .modal-box h2 {
+      color: #003366;
+      font-size: 20px;
+      margin-bottom: 6px;
+    }
+    .modal-box p {
+      font-size: 13px;
+      color: #666;
+      margin-bottom: 20px;
+    }
+    .modal-amount {
+      background: #e8f5e9;
+      color: #1b5e20;
+      font-size: 22px;
+      font-weight: bold;
+      padding: 10px;
+      border-radius: 8px;
+      margin-bottom: 20px;
+    }
+
+    .pin-dots {
+      display: flex;
+      justify-content: center;
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+    .pin-dot {
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      border: 2px solid #003366;
+      background: transparent;
+      transition: background 0.15s;
+    }
+    .pin-dot.filled { background: #003366; }
+
+    .pin-input {
+      width: 100%;
+      padding: 12px;
+      font-size: 22px;
+      text-align: center;
+      letter-spacing: 10px;
+      border: 2px solid #ddd;
+      border-radius: 8px;
+      outline: none;
+      margin-bottom: 18px;
+      -webkit-text-security: disc;
+    }
+    .pin-input:focus { border-color: #003366; }
+
+    .modal-buttons { display: flex; gap: 10px; }
+    .modal-buttons button {
+      flex: 1;
+      padding: 11px;
+      border: none;
+      border-radius: 7px;
+      font-size: 14px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    .btn-confirm { background: #4CAF50; color: white; }
+    .btn-confirm:hover { background: #388E3C; }
+    .btn-cancel { background: #f0f0f0; color: #555; }
+    .btn-cancel:hover { background: #e0e0e0; }
+
+    .pin-error {
+      color: #c0392b;
+      font-size: 13px;
+      margin-bottom: 10px;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="container">
+    <h1>Submit Your Payment</h1>
+    <p>Full Name and Policy Number are pre-filled. Enter the amount to pay.</p>
+
+    <!-- Main payment form (no action — JS intercepts) -->
+    <form id="payment-form">
+      <label for="full_name">Full Name:</label>
+      <input type="text" id="full_name" name="full_name" value="{{ full_name }}" required>
+
+      <label for="policy_number">Policy Number:</label>
+      <input type="text" id="policy_number" name="policy_number" value="{{ policy_number }}" required>
+
+      <label for="amount">Amount to Pay ({{ currency_symbol }}):</label>
+      <input type="number" id="amount" name="amount" placeholder="Enter amount" step="0.01" min="0.01" required>
+
+      <button type="button" onclick="openPinModal()">Proceed to Pay</button>
+    </form>
+  </div>
+
+  <!-- M-Pesa PIN Modal -->
+  <div class="modal-overlay" id="pin-modal">
+    <div class="modal-box">
+      <div class="mpesa-logo">📱</div>
+      <h2>Enter M-Pesa PIN</h2>
+      <p>Confirm your payment securely</p>
+
+      <div class="modal-amount" id="modal-amount-display">Ksh 0.00</div>
+
+      <div class="pin-dots">
+        <div class="pin-dot" id="dot-1"></div>
+        <div class="pin-dot" id="dot-2"></div>
+        <div class="pin-dot" id="dot-3"></div>
+        <div class="pin-dot" id="dot-4"></div>
+      </div>
+
+      <input
+        type="password"
+        class="pin-input"
+        id="mpesa-pin"
+        name="mpesa_pin"
+        maxlength="4"
+        inputmode="numeric"
+        placeholder="••••"
+        autocomplete="off"
+        oninput="updateDots(this.value)"
+      >
+
+      <div class="pin-error" id="pin-error">Please enter a 4-digit PIN.</div>
+
+      <div class="modal-buttons">
+        <button class="btn-cancel" onclick="closePinModal()">Cancel</button>
+        <button class="btn-confirm" onclick="submitPayment()">Confirm Pay</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hidden real form that submits to /pay -->
+  <form id="real-form" action="/pay" method="POST" style="display:none;">
+    <input type="hidden" name="full_name" id="hid-full_name">
+    <input type="hidden" name="policy_number" id="hid-policy_number">
+    <input type="hidden" name="amount" id="hid-amount">
+    <input type="hidden" name="mpesa_pin" id="hid-mpesa_pin">
+  </form>
+
+  <script>
+    function openPinModal() {
+      const amount = document.getElementById('amount').value;
+      const full_name = document.getElementById('full_name').value;
+      const policy_number = document.getElementById('policy_number').value;
+
+      if (!full_name || !policy_number || !amount || parseFloat(amount) <= 0) {
+        alert('Please fill in all fields with a valid amount before proceeding.');
+        return;
+      }
+
+      // Show formatted amount in modal
+      const fmt = parseFloat(amount).toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      document.getElementById('modal-amount-display').textContent = `Ksh ${fmt}`;
+
+      // Reset PIN field
+      document.getElementById('mpesa-pin').value = '';
+      updateDots('');
+      document.getElementById('pin-error').style.display = 'none';
+
+      document.getElementById('pin-modal').classList.add('show');
+      setTimeout(() => document.getElementById('mpesa-pin').focus(), 100);
+    }
+
+    function closePinModal() {
+      document.getElementById('pin-modal').classList.remove('show');
+    }
+
+    function updateDots(val) {
+      for (let i = 1; i <= 4; i++) {
+        const dot = document.getElementById(`dot-${i}`);
+        dot.classList.toggle('filled', val.length >= i);
+      }
+    }
+
+    function submitPayment() {
+      const pin = document.getElementById('mpesa-pin').value;
+      if (!pin || pin.length !== 4 || !/^\d{4}$/.test(pin)) {
+        document.getElementById('pin-error').style.display = 'block';
+        document.getElementById('mpesa-pin').focus();
+        return;
+      }
+
+      // Transfer values to hidden form and submit
+      document.getElementById('hid-full_name').value = document.getElementById('full_name').value;
+      document.getElementById('hid-policy_number').value = document.getElementById('policy_number').value;
+      document.getElementById('hid-amount').value = document.getElementById('amount').value;
+      document.getElementById('hid-mpesa_pin').value = pin;
+
+      document.getElementById('real-form').submit();
+    }
+
+    // Allow pressing Enter in PIN field
+    document.addEventListener('DOMContentLoaded', () => {
+      document.getElementById('mpesa-pin').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') submitPayment();
+        if (e.key === 'Escape') closePinModal();
+      });
+    });
+  </script>
+
+</body>
+</html>
